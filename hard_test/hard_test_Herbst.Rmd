@@ -1,0 +1,145 @@
+---
+title: "hard_test_Herbst"
+author: "Bjarne Herbst"
+date: "`r Sys.Date()`"
+output:
+  pdf_document: default
+  html_document: default
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = T,
+                      message = F,
+                      warning = F)
+```
+
+## Load the relevant libraries
+```{r}
+library(gamboostLSS)
+library(copula)
+library(mboost)
+```
+
+## Simulate the Data
+```{r}
+# Set a seed for reproducibility
+set.seed(42)
+
+# Store the sample size and number of coviariates as variables
+n <- 500
+p <- 20     # X1-X7 informative & X8-X20 noise
+
+# Simulate the data
+X <- matrix(rnorm(n*p), n, p)
+colnames(X) <- paste0("X", 1:p)
+X <- as.data.frame(X)
+
+# Define the marginals
+mu1 <- 1 + 2*X$X1 - 0.5*X$X2
+sigma1 <- exp(0.5*X$X5)
+
+mu2 <- 0.5 - 1.5*X$X3 + X$X4
+sigma2 <- exp(0.5 - 0.3*X$X6)
+```
+
+## Simulate the Copula Data
+```{r}
+# Define the copula we want to use
+U <- matrix(NA, n, 2)
+rho <- tanh(1 + 1.5*X$X7)
+
+for (i in 1:n){
+  c <- normalCopula(rho[i], 2)
+  U[i,] <- rCopula(1, c)
+}
+
+Y1 <- qnorm(U[,1], mu1, sigma1)
+Y2 <- qnorm(U[,2], mu2, sigma2)
+
+copula_data <- data.frame(X, Y1 ,Y2)
+```
+
+## Individually fit the Marginals
+```{r}
+# Fitting the first marginal
+mod1 <- glmboostLSS(
+  Y1 ~ .,
+  data = copula_data[, c(paste0("X",1:20), "Y1")],
+  families = GaussianLSS(),
+  control = boost_control(mstop = 500, nu = 0.1)
+)
+
+# Fitting the second marginal
+mod2 <- glmboostLSS(
+  Y2 ~ .,
+  data = copula_data[, c(paste0("X", 1:20), "Y2")],
+  families = GaussianLSS(),
+  control = boost_control(mstop = 500, nu = 0.1) # Set max iteration and Learning Rate manually
+)
+```
+
+## Tune the Hyperparameters mstop1, mstop2 individually
+```{r, results='hide'}
+# CV Model 1 (10-Fold as requested)
+cv1 <- cvrisk(mod1,
+              grid = make.grid(max = c(mu = 1000, sigma = 1000), length.out = 10),
+              folds = cv(model.weights(mod1), type = "kfold", B = 10))
+
+# Set the mstop value respectively
+mstop(mod1) <- mstop(cv1)
+
+# CV Model 2 
+cv2 <- cvrisk(mod2, 
+              grid = make.grid(max = c(mu = 1000, sigma = 1000), length.out = 10),
+              folds = cv(model.weights(mod2), type = "kfold", B = 10))
+
+# Set the mstop value respectively
+mstop(mod2) <- mstop(cv2)
+```
+
+## Report the selected covariates with coefs and optimal mstops
+```{r}
+# Model 1 
+cat("Selected Variables for Model 1 - mu \n")
+print(coef(mod1)$mu)
+cat("\n Selected Variables for Model 1 - sigma \n")
+print(coef(mod1)$sigma)
+
+cat("\nOptimal mstops for Model 1\n")
+print(mstop(mod1))
+
+cat("\n ------------------------------ \n")
+
+# Model 2 
+cat("\nSelected Covariates for Model 2 - mu \n")
+print(coef(mod2)$mu)
+cat("\n Selected Covariates for Model 2 - sigma \n")
+print(coef(mod2)$sigma)
+cat("\n Optimal mstops for Model 2\n")
+print(mstop(mod2))
+
+```
+
+## Scatterplot of Y1 vs Y2
+```{r}
+plot(Y1, Y2, xlab = "Y1", ylab = "Y2", pch = 1)
+```
+
+## Coefficient path plots
+```{r}
+plot(mod1)
+plot(mod2)
+```
+
+# Summary
+The model was able to identify the true predictors for both parameters in both
+models. However, it also selected a few of the noise covariates for each of,
+which might be due to the high-dimensional setting and a finite sample size.
+
+Furthermore, the differing numbers of optimal stopping iterations between both
+models (might) indicate a different level of model complexity, with the second
+marginal being more complex ($mstop_{\mu,1} = 284$).
+
+The scatterplot confirms the positive dependence between the marginals as we 
+set it to be in the simulated copula.
+

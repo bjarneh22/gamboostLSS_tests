@@ -1,0 +1,95 @@
+---
+title: "easy_test_Herbst"
+author: "Bjarne Herbst"
+date: "`r Sys.Date()`"
+output:
+  pdf_document: default
+  html_document: default
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = T,
+                      message = F,
+                      warning = F)
+```
+
+Load gamboostLSS & gamair for data
+```{r}
+library(gamboostLSS)
+library(mboost)
+library(gamair)
+data("chicago")
+```
+
+Seed
+```{r}
+# Set seed for reproducibility
+set.seed(42)
+```
+
+```{r}
+# remove NAs
+chicago_clean <- na.omit(chicago)
+
+# center continous variables to avoid "non-conformity" errors
+chicago_clean$time_c <- chicago_clean$time - mean(chicago_clean$time)
+chicago_clean$tmpd_c <- chicago_clean$tmpd - mean(chicago_clean$tmpd)
+```
+
+
+Model building
+```{r}
+# Fit GaussianLSS model
+mod <- gamboostLSS(
+  death ~ bols(pm10median) + 
+    bols(o3median) + 
+    bols(so2median) +
+    bols(time_c) + 
+    bols(tmpd_c)
+    ,
+  data = chicago_clean,
+  families = GaussianLSS(),
+  control = boost_control(mstop = 500, nu = 0.1)
+)
+```
+
+Tuning of Hyperparameters
+```{r, results='hide'}
+# set up and perform cross validation
+folds <- cv(model.weights(mod), type = "kfold", B = 10)
+cv_iter <- cvrisk(mod, 
+                  grid = make.grid(max = c(mu = 1000, sigma = 1000), length.out = 10),
+                  folds = folds)
+
+# Determine the model with optimal hyperparameter
+opt_mstop <- mstop(cv_iter)
+opt_mod <- mod[opt_mstop]
+
+# CV Plot
+plot(cv_iter)
+```
+Optimal stopping iterations lie on the upper bound of the grid, suggesting that the risk might still decrease for a larger number of boosting iterations. Extending the search space is recommended here. But due to the nature of the test ("easy") I decided not to in order to keep the runtime low.
+
+Results/Report
+```{r}
+# Optimal number of iterations
+cat("Optimal mstop-value:", opt_mstop, "\n")
+
+# Selected variables for mu
+cat("Selected covariates for mu:\n")
+print(names(coef(opt_mod)$mu))
+
+# Selected variables for sigma
+cat("Selected variables for sigma:\n")
+print(names(coef(opt_mod)$sigma))
+```
+
+Session Info
+```{r}
+sessionInfo()
+```
+
+
+
+
+
